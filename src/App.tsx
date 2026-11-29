@@ -219,6 +219,8 @@ export function App() {
           visibility={visibility}
           selectedStructureId={selectedStructureId}
           onSelect={handleCanvasSelect}
+          onOpenInspector={() => setMobileDrawer('right')}
+          onClearSelection={handleClearSelection}
         />
 
         <div className={`sidebar-right ${mobileDrawer === 'right' ? 'is-mobile-open' : ''}`}>

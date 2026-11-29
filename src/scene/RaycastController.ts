@@ -30,6 +30,7 @@ export interface PointerEventLike {
   button?: number;
   buttons?: number;
   pointerId?: number;
+  pointerType?: string;
 }
 
 export interface RaycastControllerCallbacks {
@@ -53,6 +54,7 @@ interface HighlightMaterialBaseline {
 }
 
 const CLICK_DRAG_THRESHOLD_PX = 5;
+const TOUCH_TAP_THRESHOLD_PX = 14;
 const SELECTED_EMISSIVE_COLOR = 0x00d8ff;
 const SELECTED_EMISSIVE_INTENSITY = 0.72;
 const HOVER_EMISSIVE_COLOR = 0xffb703;
@@ -115,10 +117,19 @@ export class RaycastController {
   };
 
   private readonly boundPointerUp = (event: PointerEventLike): void => {
-    this.handlePointerUp(event.clientX, event.clientY, event.button, event.pointerId);
+    this.handlePointerUp(
+      event.clientX,
+      event.clientY,
+      event.button,
+      event.pointerId,
+      event.pointerType,
+    );
   };
 
   private readonly boundPointerMove = (event: PointerEventLike): void => {
+    if (event.pointerType === 'touch') {
+      return;
+    }
     this.handlePointerMove(event.clientX, event.clientY, event.buttons);
   };
 
@@ -275,7 +286,13 @@ export class RaycastController {
     this.pointerDownState = { x: clientX, y: clientY, pointerId };
   }
 
-  handlePointerUp(clientX: number, clientY: number, button = 0, pointerId?: number): void {
+  handlePointerUp(
+    clientX: number,
+    clientY: number,
+    button = 0,
+    pointerId?: number,
+    pointerType?: string,
+  ): void {
     if (this.disposed || button !== 0 || !this.pointerDownState) {
       return;
     }
@@ -294,7 +311,8 @@ export class RaycastController {
     );
     this.pointerDownState = null;
 
-    if (dragDistance > CLICK_DRAG_THRESHOLD_PX) {
+    const threshold = pointerType === 'touch' ? TOUCH_TAP_THRESHOLD_PX : CLICK_DRAG_THRESHOLD_PX;
+    if (dragDistance > threshold) {
       return;
     }
 

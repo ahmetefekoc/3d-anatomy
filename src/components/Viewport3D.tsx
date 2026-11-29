@@ -5,9 +5,11 @@ import {
   useRef,
   useState,
 } from 'react';
+import { getStructureById } from '../data/anatomyRegistry';
 import { AnatomyEngine } from '../scene/AnatomyEngine';
 import { buildAnatomyLayers, loadAnatomyMeshData } from '../scene/builders';
 import {
+  LATERALITY_LABELS_TR,
   SYSTEM_SHORT_LABELS_TR,
   type AnatomyStructure,
   type CameraPresetId,
@@ -23,6 +25,8 @@ export interface Viewport3DProps {
   visibility: LayerVisibilityState;
   selectedStructureId: string | null;
   onSelect: (structure: AnatomyStructure | null) => void;
+  onOpenInspector?: () => void;
+  onClearSelection?: () => void;
 }
 
 interface HoverTooltipState {
@@ -32,7 +36,7 @@ interface HoverTooltipState {
 }
 
 export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function Viewport3D(
-  { visibility, selectedStructureId, onSelect },
+  { visibility, selectedStructureId, onSelect, onOpenInspector, onClearSelection },
   ref,
 ) {
   const viewportRef = useRef<HTMLElement | null>(null);
@@ -169,6 +173,10 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
       : Math.max(margin, hoverInfo.y + offset)
     : 0;
 
+  const selectedStructure = selectedStructureId
+    ? (getStructureById(selectedStructureId) ?? null)
+    : null;
+
   return (
     <section
       ref={viewportRef}
@@ -197,6 +205,47 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
           <span className="hover-tooltip-tr">{hoverInfo.structure.turkishName}</span>
           {' '}
           <span className="hover-tooltip-la">{hoverInfo.structure.latinName}</span>
+        </div>
+      )}
+
+      {selectedStructure && !contextError && (
+        <div
+          className="mobile-selection-banner"
+          data-testid="mobile-selection-banner"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="mobile-selection-text">
+            <span className="mobile-selection-meta">
+              {SYSTEM_SHORT_LABELS_TR[selectedStructure.system]}
+              {selectedStructure.laterality !== 'midline'
+                ? ` · ${LATERALITY_LABELS_TR[selectedStructure.laterality]}`
+                : ''}
+            </span>
+            <span className="mobile-selection-tr">{selectedStructure.turkishName}</span>
+            <span className="mobile-selection-la">{selectedStructure.latinName}</span>
+          </div>
+          <div className="mobile-selection-actions">
+            {onOpenInspector && (
+              <button
+                type="button"
+                className="mobile-selection-detail-btn"
+                onClick={onOpenInspector}
+              >
+                Detay
+              </button>
+            )}
+            {onClearSelection && (
+              <button
+                type="button"
+                className="mobile-selection-close-btn"
+                aria-label="Seçimi temizle"
+                onClick={onClearSelection}
+              >
+                ×
+              </button>
+            )}
+          </div>
         </div>
       )}
 
