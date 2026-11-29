@@ -1,0 +1,17 @@
+# Raw BodyParts3D archive, extracted OBJs, Python venv, and audit screenshots (~419 MB)
+data_src
+
+# Build & local caches
+node_modules
+dist
+.vercel
+
+# Test artifacts & E2E specs (not needed for production build)
+playwright-report
+test-results
+tests/e2e
+playwright.config.ts
+
+# Logs & OS files
+*.log
+.DS_Store

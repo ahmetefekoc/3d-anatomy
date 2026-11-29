@@ -1,0 +1,6 @@
+Anatomical meshes derived from BodyParts3D, © The Database Center for Life Science (DBCLS),
+licensed under CC BY-SA 2.1 Japan (https://creativecommons.org/licenses/by-sa/2.1/jp/).
+Source: https://lifesciencedb.jp/bp3d/  (Mitsuhashi et al., Nucleic Acids Res. 2009).
+Meshes were decimated, re-oriented/scaled to metres. M. masseter, m. temporalis, m. orbicularis oculi/oris,
+m. frontalis, m. latissimus dorsi, m. rectus abdominis, a. carotis externa, v. jugularis externa and
+a. profunda femoris were procedurally fitted to the real skeleton/vessel geometry (not present in BodyParts3D).

@@ -1,0 +1,16 @@
+# Dependencies & build output
+node_modules
+dist
+.vercel
+
+# Raw BodyParts3D source archive, extracted OBJs, Python venv & screenshots (~419 MB)
+# Note: Production-ready binary meshes in public/anatomy/ ARE committed.
+data_src
+
+# Test reports & temporary files
+playwright-report
+test-results
+*.log
+.env
+.env.*
+.DS_Store
