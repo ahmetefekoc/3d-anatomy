@@ -62,23 +62,32 @@ interface HumanAtlasManifest {
 
 let cached: Promise<AnatomyMeshData> | null = null;
 
+const MESH_DATA_VERSION = '20261209';
+
 export function loadAnatomyMeshData(): Promise<AnatomyMeshData> {
   if (cached) {
     return cached;
   }
   const base = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
+  const vq = `?v=${MESH_DATA_VERSION}`;
   cached = (async () => {
     const [manRes, binRes, haManRes, haBinRes] = await Promise.all([
-      fetch(`${base}anatomy/meshes.json`),
-      fetch(`${base}anatomy/meshes.bin`),
-      fetch(`${base}anatomy/human_atlas_mv.json`),
-      fetch(`${base}anatomy/human_atlas_mv.bin`),
+      fetch(`${base}anatomy/meshes.json${vq}`),
+      fetch(`${base}anatomy/meshes.bin${vq}`),
+      fetch(`${base}anatomy/human_atlas_mv.json${vq}`),
+      fetch(`${base}anatomy/human_atlas_mv.bin${vq}`),
     ]);
     if (!manRes.ok || !binRes.ok) {
       throw new Error('Anatomi mesh verisi yüklenemedi.');
     }
     const manifest = (await manRes.json()) as Manifest;
     const buffer = await binRes.arrayBuffer();
+    const expectedBytes = (manifest.vertexFloats + manifest.indexCount) * 4;
+    if (buffer.byteLength < expectedBytes) {
+      throw new Error(
+        `Anatomi kemik verisi eksik veya önbellek uyumsuz (${buffer.byteLength} < ${expectedBytes}).`,
+      );
+    }
     const verts = new Float32Array(buffer, 0, manifest.vertexFloats);
     const indices = new Uint32Array(buffer, manifest.vertexFloats * 4, manifest.indexCount);
     const meshes = new Map<string, RealMeshItem>();
