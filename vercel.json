@@ -33,6 +33,15 @@
       ]
     },
     {
+      "source": "/anatomy/human_atlas_mv.bin",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/octet-stream"
+        }
+      ]
+    },
+    {
       "source": "/(.*)",
       "headers": [
         {

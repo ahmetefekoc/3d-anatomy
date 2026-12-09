@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import type { BoneLandmarkInstance } from '../data/boneLandmarks';
 import {
   ANATOMICAL_SYSTEMS,
   BODY_REGIONS,
@@ -12,7 +13,9 @@ import {
 
 export interface StructureSearchListProps {
   structures: readonly AnatomyStructure[];
+  landmarks?: readonly BoneLandmarkInstance[];
   selectedId: string | null;
+  selectedLandmarkId?: string | null;
   searchQuery: string;
   regionFilter: 'all' | BodyRegion;
   systemFilter: 'all' | AnatomicalSystem;
@@ -20,6 +23,7 @@ export interface StructureSearchListProps {
   onRegionFilterChange: (region: 'all' | BodyRegion) => void;
   onSystemFilterChange: (system: 'all' | AnatomicalSystem) => void;
   onSelectStructure: (structure: AnatomyStructure) => void;
+  onSelectLandmark?: (landmark: BoneLandmarkInstance) => void;
 }
 
 export function normalizeTurkishSearchText(raw: string): string {
@@ -70,6 +74,41 @@ export function filterAnatomyStructures(
   });
 }
 
+/**
+ * Kemik bölümlerini yalnızca anlamlı bir arama sorgusu varken listeler.
+ * Boş sorguda yüzlerce işaretçi dizini doldurmasın diye boş dizi döner.
+ */
+export function filterBoneLandmarks(
+  landmarks: readonly BoneLandmarkInstance[],
+  query: string,
+  regionFilter: 'all' | BodyRegion = 'all',
+  systemFilter: 'all' | AnatomicalSystem = 'all',
+): BoneLandmarkInstance[] {
+  if (systemFilter !== 'all' && systemFilter !== 'bone') {
+    return [];
+  }
+  const normalizedQuery = normalizeTurkishSearchText(query);
+  if (normalizedQuery.length === 0) {
+    return [];
+  }
+
+  return landmarks.filter((landmark) => {
+    if (regionFilter !== 'all' && landmark.boneRegion !== regionFilter) {
+      return false;
+    }
+    const haystack = [
+      landmark.latinName,
+      landmark.turkishName,
+      landmark.boneLatinName,
+      landmark.boneTurkishName,
+      landmark.description,
+    ]
+      .map((part) => normalizeTurkishSearchText(part))
+      .join(' ');
+    return haystack.includes(normalizedQuery);
+  });
+}
+
 const SHORT_REGION_LABELS: Record<BodyRegion, string> = {
   head_neck: 'Baş/Boyun',
   trunk: 'Gövde',
@@ -79,7 +118,9 @@ const SHORT_REGION_LABELS: Record<BodyRegion, string> = {
 
 export function StructureSearchList({
   structures,
+  landmarks = [],
   selectedId,
+  selectedLandmarkId = null,
   searchQuery,
   regionFilter,
   systemFilter,
@@ -87,10 +128,16 @@ export function StructureSearchList({
   onRegionFilterChange,
   onSystemFilterChange,
   onSelectStructure,
+  onSelectLandmark,
 }: StructureSearchListProps) {
   const filteredStructures = useMemo(
     () => filterAnatomyStructures(structures, searchQuery, regionFilter, systemFilter),
     [structures, searchQuery, regionFilter, systemFilter],
+  );
+
+  const filteredLandmarks = useMemo(
+    () => filterBoneLandmarks(landmarks, searchQuery, regionFilter, systemFilter),
+    [landmarks, searchQuery, regionFilter, systemFilter],
   );
 
   return (
@@ -172,41 +219,82 @@ export function StructureSearchList({
         role="listbox"
         aria-label="Anatomik yapılar listesi"
       >
-        {filteredStructures.length === 0 ? (
+        {filteredStructures.length === 0 && filteredLandmarks.length === 0 ? (
           <div className="structure-list-empty">
             Eşleşen anatomik yapı bulunamadı.
           </div>
         ) : (
-          filteredStructures.map((structure) => {
-            const isSelected = selectedId === structure.id;
-            return (
-              <button
-                key={structure.id}
-                type="button"
-                role="option"
-                className={`structure-item ${isSelected ? 'is-selected' : ''}`}
-                data-testid={`structure-item-${structure.id}`}
-                data-structure-id={structure.id}
-                aria-selected={isSelected}
-                onClick={() => onSelectStructure(structure)}
-              >
-                <span className="structure-item-main">
-                  <span className="structure-item-tr">{structure.turkishName}</span>
-                  <span className="structure-item-la">{structure.latinName}</span>
-                </span>
-                <span className="structure-item-meta">
-                  <span className={`tag tag--${structure.system}`}>
-                    {SYSTEM_SHORT_LABELS_TR[structure.system]}
+          <>
+            {filteredStructures.slice(0, 200).map((structure) => {
+              const isSelected = selectedId === structure.id;
+              return (
+                <button
+                  key={structure.id}
+                  type="button"
+                  role="option"
+                  className={`structure-item ${isSelected ? 'is-selected' : ''}`}
+                  data-testid={`structure-item-${structure.id}`}
+                  data-structure-id={structure.id}
+                  aria-selected={isSelected}
+                  onClick={() => onSelectStructure(structure)}
+                >
+                  <span className="structure-item-main">
+                    <span className="structure-item-tr">{structure.turkishName}</span>
+                    <span className="structure-item-la">{structure.latinName}</span>
                   </span>
-                  {structure.laterality !== 'midline' && (
-                    <span className="tag tag--lat">
-                      {LATERALITY_LABELS_TR[structure.laterality]}
+                  <span className="structure-item-meta">
+                    <span className={`tag tag--${structure.system}`}>
+                      {SYSTEM_SHORT_LABELS_TR[structure.system]}
                     </span>
-                  )}
-                </span>
-              </button>
-            );
-          })
+                    {structure.laterality !== 'midline' && (
+                      <span className="tag tag--lat">
+                        {LATERALITY_LABELS_TR[structure.laterality]}
+                      </span>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+            {filteredStructures.length > 200 && (
+              <div className="landmark-search-more">
+                +{filteredStructures.length - 200} yapı daha; aramayı veya filtreyi daraltın.
+              </div>
+            )}
+
+            {filteredLandmarks.length > 0 && (
+              <div className="landmark-search-section" data-testid="landmark-search-results">
+                <div className="landmark-search-heading">
+                  <span>Kemik Bölümleri</span>
+                  <span className="landmark-search-count">{filteredLandmarks.length}</span>
+                </div>
+                {filteredLandmarks.slice(0, 80).map((landmark) => {
+                  const isSelected = selectedLandmarkId === landmark.instanceId;
+                  return (
+                    <button
+                      key={landmark.instanceId}
+                      type="button"
+                      className={`landmark-search-item ${isSelected ? 'is-selected' : ''}`}
+                      data-testid={`landmark-item-${landmark.instanceId}`}
+                      data-landmark-id={landmark.instanceId}
+                      aria-pressed={isSelected}
+                      onClick={() => onSelectLandmark?.(landmark)}
+                    >
+                      <span className="landmark-search-main">
+                        <span className="landmark-search-tr">{landmark.turkishName}</span>
+                        <span className="landmark-search-la">{landmark.latinName}</span>
+                      </span>
+                      <span className="landmark-search-bone">{landmark.boneTurkishName}</span>
+                    </button>
+                  );
+                })}
+                {filteredLandmarks.length > 80 && (
+                  <div className="landmark-search-more">
+                    +{filteredLandmarks.length - 80} bölüm daha; aramayı daraltın.
+                  </div>
+                )}
+              </div>
+            )}
+          </>
         )}
       </div>
     </section>

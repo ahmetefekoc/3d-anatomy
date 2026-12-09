@@ -35,6 +35,32 @@ function pseudoNoise(x: number, y: number, seed: number): number {
 interface TexturePair {
   map: THREE.Texture;
   bumpMap: THREE.Texture;
+  roughnessMap?: THREE.Texture;
+}
+
+function hash2D(ix: number, iy: number, seed: number): number {
+  const n = Math.sin(ix * 127.1 + iy * 311.7 + seed * 74.7) * 43758.5453123;
+  return n - Math.floor(n);
+}
+
+function tileNoise(u: number, v: number, px: number, py: number, seed: number): number {
+  const x = u * px;
+  const y = v * py;
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const fx = x - x0;
+  const fy = y - y0;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const ix0 = ((x0 % px) + px) % px;
+  const iy0 = ((y0 % py) + py) % py;
+  const ix1 = (ix0 + 1) % px;
+  const iy1 = (iy0 + 1) % py;
+  const a = hash2D(ix0, iy0, seed);
+  const b = hash2D(ix1, iy0, seed);
+  const c = hash2D(ix0, iy1, seed);
+  const d = hash2D(ix1, iy1, seed);
+  return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
 }
 
 function buildDataTexture(
@@ -101,29 +127,58 @@ function tryCreateCanvasTexture(
 }
 
 function createBoneTextures(): TexturePair {
-  const size = 128;
+  const isBrowser = typeof document !== 'undefined';
+  const size = isBrowser ? 512 : 64;
+
+  const sampleBone = (u: number, v: number): [number, number, number, number, number] => {
+    // Broad organic ivory/ochre mottling
+    const broad = tileNoise(u, v, 4, 4, 11) * 0.55 + tileNoise(u, v, 8, 8, 17) * 0.45;
+    // Subtle warped longitudinal periosteal striations
+    const warp = (tileNoise(u, v, 6, 6, 23) - 0.5) * 0.045;
+    const striation =
+      tileNoise(u + warp, v, 36, 6, 31) * 0.65 +
+      tileNoise(u - warp * 0.6, v, 72, 12, 37) * 0.35;
+    // Fine trabecular micro-grain
+    const micro = tileNoise(u, v, 48, 48, 43) * 0.6 + tileNoise(u, v, 96, 96, 53) * 0.4;
+    // Tiny Haversian/nutrient micro-pores
+    const poreField = tileNoise(u, v, 64, 64, 61);
+    const pore = poreField > 0.88 ? (poreField - 0.88) / 0.12 : 0;
+
+    // Albedo in authentic anatomical warm ivory
+    const lum = 232 + (broad - 0.5) * 26 + (striation - 0.5) * 16 + (micro - 0.5) * 10 - pore * 32;
+    const warmShift = (broad - 0.5) * 10;
+    const r = lum + warmShift * 0.4;
+    const g = lum - 7 - warmShift * 0.15;
+    const b = lum - 21 - warmShift * 0.8;
+
+    // Height for bump map (striations + micro-grain - recessed pores)
+    const bump = 128 + (striation - 0.5) * 64 + (micro - 0.5) * 44 + (broad - 0.5) * 22 - pore * 95;
+    // Roughness map (satin cortical shafts ~0.48, porous/mottled zones ~0.74)
+    const rough = 126 + (1 - broad) * 34 + (1 - striation) * 18 + pore * 65;
+
+    return [r, g, b, bump, rough];
+  };
+
   const mapCanvas = tryCreateCanvasTexture(
     size,
     size,
     (ctx, w, h) => {
       const img = ctx.createImageData(w, h);
       for (let y = 0; y < h; y++) {
+        const v = y / h;
         for (let x = 0; x < w; x++) {
-          const grain = Math.sin((x / w) * Math.PI * 16 + Math.sin((y / h) * Math.PI * 4) * 0.6);
-          const mottle = pseudoNoise(x * 0.4, y * 0.4, 1);
-          const fine = pseudoNoise(x, y, 2);
-          const lum = 236 + grain * 6 + (mottle - 0.5) * 14 + (fine - 0.5) * 8;
+          const [r, g, b] = sampleBone(x / w, v);
           const idx = (y * w + x) * 4;
-          img.data[idx] = clampByte(lum);
-          img.data[idx + 1] = clampByte(lum - 4);
-          img.data[idx + 2] = clampByte(lum - 11);
+          img.data[idx] = clampByte(r);
+          img.data[idx + 1] = clampByte(g);
+          img.data[idx + 2] = clampByte(b);
           img.data[idx + 3] = 255;
         }
       }
       ctx.putImageData(img, 0, 0);
     },
     THREE.SRGBColorSpace,
-    [2, 2],
+    [1, 1],
   );
 
   const bumpCanvas = tryCreateCanvasTexture(
@@ -132,11 +187,10 @@ function createBoneTextures(): TexturePair {
     (ctx, w, h) => {
       const img = ctx.createImageData(w, h);
       for (let y = 0; y < h; y++) {
+        const v = y / h;
         for (let x = 0; x < w; x++) {
-          const grain = Math.sin((x / w) * Math.PI * 16 + Math.sin((y / h) * Math.PI * 4) * 0.6);
-          const pore = pseudoNoise(x * 0.7, y * 0.7, 3);
-          const hVal = 128 + grain * 18 + (pore - 0.5) * 38;
-          const b = clampByte(hVal);
+          const [, , , bump] = sampleBone(x / w, v);
+          const b = clampByte(bump);
           const idx = (y * w + x) * 4;
           img.data[idx] = b;
           img.data[idx + 1] = b;
@@ -147,43 +201,73 @@ function createBoneTextures(): TexturePair {
       ctx.putImageData(img, 0, 0);
     },
     THREE.NoColorSpace,
-    [2, 2],
+    [1, 1],
   );
 
-  if (mapCanvas && bumpCanvas) {
-    return { map: mapCanvas, bumpMap: bumpCanvas };
+  const roughCanvas = tryCreateCanvasTexture(
+    size,
+    size,
+    (ctx, w, h) => {
+      const img = ctx.createImageData(w, h);
+      for (let y = 0; y < h; y++) {
+        const v = y / h;
+        for (let x = 0; x < w; x++) {
+          const [, , , , rough] = sampleBone(x / w, v);
+          const rv = clampByte(rough);
+          const idx = (y * w + x) * 4;
+          img.data[idx] = rv;
+          img.data[idx + 1] = rv;
+          img.data[idx + 2] = rv;
+          img.data[idx + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+    },
+    THREE.NoColorSpace,
+    [1, 1],
+  );
+
+  if (mapCanvas && bumpCanvas && roughCanvas) {
+    return { map: mapCanvas, bumpMap: bumpCanvas, roughnessMap: roughCanvas };
   }
   mapCanvas?.dispose();
   bumpCanvas?.dispose();
+  roughCanvas?.dispose();
 
   const map = buildDataTexture(
     size,
     size,
     (x, y) => {
-      const grain = Math.sin((x / size) * Math.PI * 16 + Math.sin((y / size) * Math.PI * 4) * 0.6);
-      const mottle = pseudoNoise(x * 0.4, y * 0.4, 1);
-      const fine = pseudoNoise(x, y, 2);
-      const lum = 236 + grain * 6 + (mottle - 0.5) * 14 + (fine - 0.5) * 8;
-      return [lum, lum - 4, lum - 11, 255];
+      const [r, g, b] = sampleBone(x / size, y / size);
+      return [r, g, b, 255];
     },
     THREE.SRGBColorSpace,
-    [2, 2],
+    [1, 1],
   );
 
   const bumpMap = buildDataTexture(
     size,
     size,
     (x, y) => {
-      const grain = Math.sin((x / size) * Math.PI * 16 + Math.sin((y / size) * Math.PI * 4) * 0.6);
-      const pore = pseudoNoise(x * 0.7, y * 0.7, 3);
-      const hVal = 128 + grain * 18 + (pore - 0.5) * 38;
-      return [hVal, hVal, hVal, 255];
+      const [, , , bump] = sampleBone(x / size, y / size);
+      return [bump, bump, bump, 255];
     },
     THREE.NoColorSpace,
-    [2, 2],
+    [1, 1],
   );
 
-  return { map, bumpMap };
+  const roughnessMap = buildDataTexture(
+    size,
+    size,
+    (x, y) => {
+      const [, , , , rough] = sampleBone(x / size, y / size);
+      return [rough, rough, rough, 255];
+    },
+    THREE.NoColorSpace,
+    [1, 1],
+  );
+
+  return { map, bumpMap, roughnessMap };
 }
 
 function createMuscleTextures(): TexturePair {
@@ -370,12 +454,13 @@ export function createAnatomyMaterialPalette(): AnatomyMaterialPalette {
   const baseMaterials: Record<MaterialKind, THREE.MeshStandardMaterial> = {
     bone: new THREE.MeshStandardMaterial({
       name: 'anatomy_base_bone',
-      color: 0xefe5d0,
-      roughness: 0.58,
-      metalness: 0.04,
+      color: 0xf7f1e3,
+      roughness: 0.72,
+      metalness: 0.03,
       map: boneTex.map,
       bumpMap: boneTex.bumpMap,
-      bumpScale: 0.0022,
+      bumpScale: 0.0042,
+      roughnessMap: boneTex.roughnessMap ?? null,
       emissive: 0x000000,
       emissiveIntensity: 0,
       side: THREE.FrontSide,
@@ -467,6 +552,7 @@ export function createAnatomyMaterialPalette(): AnatomyMaterialPalette {
       const uniqueTextures = new Set<THREE.Texture>([
         boneTex.map,
         boneTex.bumpMap,
+        ...(boneTex.roughnessMap ? [boneTex.roughnessMap] : []),
         muscleTex.map,
         muscleTex.bumpMap,
         arteryTex.map,

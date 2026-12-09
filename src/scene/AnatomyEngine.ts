@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { getStructureById } from '../data/anatomyRegistry';
+import {
+  getBoneLandmarkInstanceById,
+  type BoneLandmarkInstance,
+} from '../data/boneLandmarks';
 import { HUMAN_ANTHROPOMETRY } from '../data/skeletonAnchors';
 import type {
   AnatomyStructure,
@@ -23,6 +27,11 @@ export interface CameraState {
 export interface AnatomyEngineOptions {
   onHover?: (structure: AnatomyStructure | null, screenPos?: { x: number; y: number }) => void;
   onSelect?: (structure: AnatomyStructure | null) => void;
+  onHoverLandmark?: (
+    landmark: BoneLandmarkInstance | null,
+    screenPos?: { x: number; y: number },
+  ) => void;
+  onSelectLandmark?: (landmark: BoneLandmarkInstance | null) => void;
   onContextError?: (message: string) => void;
 }
 
@@ -102,6 +111,7 @@ export class AnatomyEngine {
   private readonly tempSize = new THREE.Vector3();
 
   private layers: AnatomyLayerGroups | null = null;
+  private selectedLandmarkId: string | null = null;
   private rafId: number | null = null;
   private contextLost = false;
   private disposed = false;
@@ -177,7 +187,7 @@ export class AnatomyEngine {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
     this.controls.screenSpacePanning = true;
-    this.controls.minDistance = 0.22;
+    this.controls.minDistance = 0.10;
     this.controls.maxDistance = 5.5;
     this.controls.minPolarAngle = 0.08;
     this.controls.maxPolarAngle = Math.PI - 0.08;
@@ -189,6 +199,8 @@ export class AnatomyEngine {
     this.raycastController = new RaycastController(this.camera, this.layerManager, canvas, {
       onHover: options.onHover,
       onSelect: options.onSelect,
+      onHoverLandmark: options.onHoverLandmark,
+      onSelectLandmark: options.onSelectLandmark,
     });
 
     this.testBridge = new TestBridge({
@@ -205,12 +217,14 @@ export class AnatomyEngine {
       getCameraState: () => this.getCameraState(),
       getVisibleLayerIds: () => this.layerManager.getVisibleLayerIds(),
       getSelectedStructureId: () => this.raycastController.getSelectedStructureId(),
+      getSelectedLandmarkId: () => this.selectedLandmarkId,
       getLayers: () => this.layers,
       getCamera: () => this.camera,
       getDomElement: () => canvas,
       getLayerManager: () => this.layerManager,
       getRaycastController: () => this.raycastController,
       focusStructure: (id: string) => this.focusStructure(id),
+      focusLandmark: (instanceId: string) => this.focusLandmark(instanceId),
       setCameraView: (position: Vec3Tuple, target: Vec3Tuple) => this.setCameraView(position, target),
     });
 
@@ -252,6 +266,9 @@ export class AnatomyEngine {
 
     if (this.layers && this.layers !== layers) {
       this.scene.remove(this.layers.root);
+      if (this.layers.landmarkGroup) {
+        this.scene.remove(this.layers.landmarkGroup);
+      }
       this.raycastController.setLayers(null);
       this.layerManager.setLayers(null);
       this.layers.dispose();
@@ -259,14 +276,19 @@ export class AnatomyEngine {
 
     this.layers = layers;
     this.scene.add(layers.root);
+    if (layers.landmarkGroup) {
+      this.scene.add(layers.landmarkGroup);
+    }
     this.layerManager.setLayers(layers);
     this.raycastController.setLayers(layers);
+    this.updateLandmarkVisibility();
     this.focusPreset('all');
     this.renderOnce();
   }
 
   setLayerVisibility(state: LayerVisibilityState): void {
     this.layerManager.setVisibility(state);
+    this.updateLandmarkVisibility();
     this.renderOnce();
   }
 
@@ -276,7 +298,27 @@ export class AnatomyEngine {
 
   setSelectedStructureId(id: string | null): void {
     this.raycastController.setSelectedStructureId(id);
+    const activeLandmark = this.selectedLandmarkId
+      ? getBoneLandmarkInstanceById(this.selectedLandmarkId)
+      : null;
+    if (activeLandmark && activeLandmark.boneStructureId !== id) {
+      this.selectedLandmarkId = null;
+    }
+    this.updateLandmarkVisibility();
     this.renderOnce();
+  }
+
+  setSelectedLandmarkId(id: string | null): void {
+    if (this.selectedLandmarkId === id) {
+      return;
+    }
+    this.selectedLandmarkId = id;
+    this.updateLandmarkVisibility();
+    this.renderOnce();
+  }
+
+  getSelectedLandmarkId(): string | null {
+    return this.selectedLandmarkId;
   }
 
   focusPreset(preset: CameraPresetId): void {
@@ -339,6 +381,33 @@ export class AnatomyEngine {
     return true;
   }
 
+  focusLandmark(instanceId: string): boolean {
+    const marker = this.layers?.landmarkMarkers?.get(instanceId);
+    if (!marker) {
+      return false;
+    }
+
+    this.layers?.landmarkGroup?.updateMatrixWorld(true);
+    const target = marker.getWorldPosition(new THREE.Vector3());
+    const rawNormal = marker.userData.surfaceNormal as Vec3Tuple | undefined;
+    const normal = rawNormal
+      ? new THREE.Vector3(rawNormal[0], rawNormal[1], rawNormal[2]).normalize()
+      : new THREE.Vector3(0, 0, 1);
+
+    if (Math.abs(normal.y) > 0.92) {
+      normal.x += 0.35;
+      normal.z += 0.25;
+      normal.normalize();
+    }
+
+    const distance = 0.24;
+    const position = target.clone().addScaledVector(normal, distance);
+    position.y += 0.025;
+    this.applyCameraPose(position, target);
+    this.renderOnce();
+    return true;
+  }
+
   getCameraState(): CameraState {
     const p = this.camera.position;
     const t = this.controls.target;
@@ -393,6 +462,9 @@ export class AnatomyEngine {
 
     if (this.layers) {
       this.scene.remove(this.layers.root);
+      if (this.layers.landmarkGroup) {
+        this.scene.remove(this.layers.landmarkGroup);
+      }
       this.layers.dispose();
       this.layers = null;
     }
@@ -400,6 +472,48 @@ export class AnatomyEngine {
     this.renderer.dispose();
     if (canvas.parentElement === this.container) {
       this.container.removeChild(canvas);
+    }
+  }
+
+  private updateLandmarkVisibility(): void {
+    const group = this.layers?.landmarkGroup;
+    const markers = this.layers?.landmarkMarkers;
+    if (!group || !markers) {
+      return;
+    }
+
+    const visibility = this.layerManager.getVisibility();
+    group.visible = visibility.bone && visibility.opacity.bone > 0;
+    const selectedStructureId = this.raycastController.getSelectedStructureId();
+    const markerMaterial = group.userData.markerMaterial as THREE.Material | undefined;
+    const selectedMarkerMaterial = group.userData.selectedMarkerMaterial as
+      | THREE.Material
+      | undefined;
+    const haloMaterial = group.userData.haloMaterial as THREE.Material | undefined;
+    const selectedHaloMaterial = group.userData.selectedHaloMaterial as
+      | THREE.Material
+      | undefined;
+
+    for (const [instanceId, marker] of markers) {
+      const boneStructureId = marker.userData.boneStructureId as string | undefined;
+      const boneSelected = Boolean(
+        selectedStructureId && boneStructureId === selectedStructureId,
+      );
+      marker.visible = group.visible && boneSelected;
+      const isSelected = boneSelected && this.selectedLandmarkId === instanceId;
+
+      const sphere = marker.userData.markerMesh as THREE.Mesh | undefined;
+      if (sphere && markerMaterial && selectedMarkerMaterial) {
+        sphere.material = isSelected ? selectedMarkerMaterial : markerMaterial;
+      }
+      const halo = marker.userData.haloMesh as THREE.Mesh | undefined;
+      if (halo && haloMaterial && selectedHaloMaterial) {
+        halo.material = isSelected ? selectedHaloMaterial : haloMaterial;
+      }
+      const highlight = marker.userData.highlightMesh as THREE.Mesh | null | undefined;
+      if (highlight) {
+        highlight.visible = isSelected;
+      }
     }
   }
 

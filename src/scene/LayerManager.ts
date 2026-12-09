@@ -13,6 +13,8 @@ export interface AnatomyLayerGroups {
   root: THREE.Group;
   groups: Record<AnatomicalSystem, THREE.Group>;
   meshByStructureId: Map<string, THREE.Object3D[]>;
+  landmarkGroup?: THREE.Group;
+  landmarkMarkers?: Map<string, THREE.Object3D>;
   dispose: () => void;
 }
 

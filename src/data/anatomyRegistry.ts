@@ -1173,14 +1173,31 @@ export const ANATOMY_BY_ID: ReadonlyMap<string, AnatomyStructure> = new Map(
   ANATOMY_STRUCTURES.map((structure) => [structure.id, structure]),
 );
 
+const runtimeStructuresById = new Map<string, AnatomyStructure>();
+let activeRuntimeStructures: readonly AnatomyStructure[] | null = null;
+
+export function registerRuntimeStructures(softTissueStructures: readonly AnatomyStructure[]): void {
+  runtimeStructuresById.clear();
+  for (const s of softTissueStructures) {
+    runtimeStructuresById.set(s.id, s);
+  }
+  const bones = ANATOMY_STRUCTURES.filter((s) => s.system === 'bone');
+  activeRuntimeStructures = [...bones, ...softTissueStructures];
+}
+
+export function getAllActiveStructures(): readonly AnatomyStructure[] {
+  return activeRuntimeStructures ?? ANATOMY_STRUCTURES;
+}
+
 export const ANATOMY_CONCEPT_COUNT: number = new Set(
   ANATOMY_STRUCTURES.map((structure) => structure.baseId),
 ).size;
 
 export function getStructureById(id: string): AnatomyStructure | undefined {
-  return ANATOMY_BY_ID.get(id);
+  return runtimeStructuresById.get(id) ?? ANATOMY_BY_ID.get(id);
 }
 
 export function getStructuresByBaseId(baseId: string): AnatomyStructure[] {
-  return ANATOMY_STRUCTURES.filter((structure) => structure.baseId === baseId);
+  const source = activeRuntimeStructures ?? ANATOMY_STRUCTURES;
+  return source.filter((structure) => structure.baseId === baseId);
 }

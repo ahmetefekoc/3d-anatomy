@@ -5,7 +5,8 @@ import {
   useRef,
   useState,
 } from 'react';
-import { getStructureById } from '../data/anatomyRegistry';
+import { getAllActiveStructures, getStructureById } from '../data/anatomyRegistry';
+import type { BoneLandmarkInstance } from '../data/boneLandmarks';
 import { AnatomyEngine } from '../scene/AnatomyEngine';
 import { buildAnatomyLayers, loadAnatomyMeshData } from '../scene/builders';
 import {
@@ -19,24 +20,38 @@ import {
 export interface Viewport3DHandle {
   focusPreset: (preset: CameraPresetId) => void;
   focusStructure: (id: string) => boolean;
+  focusLandmark: (id: string) => boolean;
 }
 
 export interface Viewport3DProps {
   visibility: LayerVisibilityState;
   selectedStructureId: string | null;
+  selectedLandmarkId?: string | null;
   onSelect: (structure: AnatomyStructure | null) => void;
+  onSelectLandmark?: (landmark: BoneLandmarkInstance | null) => void;
+  onStructuresLoaded?: (structures: readonly AnatomyStructure[]) => void;
   onOpenInspector?: () => void;
   onClearSelection?: () => void;
 }
 
 interface HoverTooltipState {
   structure: AnatomyStructure;
+  landmark?: BoneLandmarkInstance | null;
   x: number;
   y: number;
 }
 
 export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function Viewport3D(
-  { visibility, selectedStructureId, onSelect, onOpenInspector, onClearSelection },
+  {
+    visibility,
+    selectedStructureId,
+    selectedLandmarkId = null,
+    onSelect,
+    onSelectLandmark,
+    onStructuresLoaded,
+    onOpenInspector,
+    onClearSelection,
+  },
   ref,
 ) {
   const viewportRef = useRef<HTMLElement | null>(null);
@@ -46,11 +61,20 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
 
+  const onSelectLandmarkRef = useRef(onSelectLandmark);
+  onSelectLandmarkRef.current = onSelectLandmark;
+
+  const onStructuresLoadedRef = useRef(onStructuresLoaded);
+  onStructuresLoadedRef.current = onStructuresLoaded;
+
   const visibilityRef = useRef(visibility);
   visibilityRef.current = visibility;
 
   const selectedStructureIdRef = useRef(selectedStructureId);
   selectedStructureIdRef.current = selectedStructureId;
+
+  const selectedLandmarkIdRef = useRef(selectedLandmarkId);
+  selectedLandmarkIdRef.current = selectedLandmarkId;
 
   const [hoverInfo, setHoverInfo] = useState<HoverTooltipState | null>(null);
   const [contextError, setContextError] = useState<string | null>(null);
@@ -63,6 +87,9 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
       },
       focusStructure(id: string): boolean {
         return engineRef.current?.focusStructure(id) ?? false;
+      },
+      focusLandmark(id: string): boolean {
+        return engineRef.current?.focusLandmark(id) ?? false;
       },
     }),
     [],
@@ -100,6 +127,31 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
           }
           onSelectRef.current(structure);
         },
+        onHoverLandmark: (landmark, screenPos) => {
+          if (disposed) {
+            return;
+          }
+          if (!landmark || !screenPos) {
+            setHoverInfo((prev) => (prev ? { ...prev, landmark: null } : null));
+            return;
+          }
+          const structure = getStructureById(landmark.boneStructureId);
+          if (!structure) {
+            return;
+          }
+          setHoverInfo({
+            structure,
+            landmark,
+            x: screenPos.x,
+            y: screenPos.y,
+          });
+        },
+        onSelectLandmark: (landmark) => {
+          if (disposed) {
+            return;
+          }
+          onSelectLandmarkRef.current?.(landmark);
+        },
         onContextError: (message) => {
           if (disposed) {
             return;
@@ -136,6 +188,8 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
       activeEngine.setAnatomyLayers(layers);
       activeEngine.setLayerVisibility(visibilityRef.current);
       activeEngine.setSelectedStructureId(selectedStructureIdRef.current);
+      activeEngine.setSelectedLandmarkId(selectedLandmarkIdRef.current);
+      onStructuresLoadedRef.current?.(getAllActiveStructures());
       setContextError(null);
     })();
 
@@ -156,6 +210,11 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
   useEffect(() => {
     engineRef.current?.setSelectedStructureId(selectedStructureId);
   }, [selectedStructureId]);
+
+  // Effect 4: Sync selected landmark highlight/marker state to engine
+  useEffect(() => {
+    engineRef.current?.setSelectedLandmarkId(selectedLandmarkId);
+  }, [selectedLandmarkId]);
 
   const vw = viewportRef.current?.clientWidth ?? 800;
   const vh = viewportRef.current?.clientHeight ?? 600;
@@ -198,13 +257,25 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
         >
           <span className="hover-tooltip-header">
             <span className="hover-tooltip-system">
-              {SYSTEM_SHORT_LABELS_TR[hoverInfo.structure.system]}
+              {hoverInfo.landmark
+                ? 'Kemik Bölümü'
+                : SYSTEM_SHORT_LABELS_TR[hoverInfo.structure.system]}
             </span>
           </span>
           {' '}
-          <span className="hover-tooltip-tr">{hoverInfo.structure.turkishName}</span>
+          <span className="hover-tooltip-tr">
+            {hoverInfo.landmark ? hoverInfo.landmark.turkishName : hoverInfo.structure.turkishName}
+          </span>
           {' '}
-          <span className="hover-tooltip-la">{hoverInfo.structure.latinName}</span>
+          <span className="hover-tooltip-la">
+            {hoverInfo.landmark ? hoverInfo.landmark.latinName : hoverInfo.structure.latinName}
+          </span>
+          {hoverInfo.landmark && (
+            <>
+              {' '}
+              <span className="hover-tooltip-bone">{hoverInfo.structure.turkishName}</span>
+            </>
+          )}
         </div>
       )}
 

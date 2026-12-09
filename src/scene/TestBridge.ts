@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { ANATOMY_STRUCTURES, getStructureById } from '../data/anatomyRegistry';
+import { getAllActiveStructures, getStructureById } from '../data/anatomyRegistry';
+import { BONE_LANDMARK_INSTANCES } from '../data/boneLandmarks';
 import type {
   AnatomicalSystem,
   BodyRegion,
@@ -20,6 +21,18 @@ export interface RenderableStructureInfo {
   turkishName: string;
 }
 
+export interface BoneLandmarkInfo {
+  instanceId: string;
+  definitionId: string;
+  boneStructureId: string;
+  boneLatinName: string;
+  boneTurkishName: string;
+  latinName: string;
+  turkishName: string;
+  region: BodyRegion;
+  laterality: Laterality;
+}
+
 export interface ScreenProjectionResult {
   x: number;
   y: number;
@@ -33,9 +46,13 @@ export interface AnatomyDebugBridge {
   getCameraState: () => { position: Vec3Tuple; target: Vec3Tuple; fov: number };
   getVisibleLayerIds: () => AnatomicalSystem[];
   getSelectedStructureId: () => string | null;
+  getSelectedLandmarkId: () => string | null;
   listRenderableStructures: () => RenderableStructureInfo[];
+  listBoneLandmarks: () => BoneLandmarkInfo[];
   projectStructureToScreen: (id: string) => ScreenProjectionResult | null;
+  projectLandmarkToScreen: (instanceId: string) => ScreenProjectionResult | null;
   focusStructure: (id: string) => boolean;
+  focusLandmark: (instanceId: string) => boolean;
   setCameraView: (position: Vec3Tuple, target: Vec3Tuple) => void;
 }
 
@@ -44,6 +61,7 @@ export interface TestBridgeTarget {
   getCameraState: () => { position: Vec3Tuple; target: Vec3Tuple; fov: number };
   getVisibleLayerIds: () => AnatomicalSystem[];
   getSelectedStructureId: () => string | null;
+  getSelectedLandmarkId?: () => string | null;
   getLayers: () => AnatomyLayerGroups | null;
   getCamera: () => THREE.Camera;
   getDomElement: () => {
@@ -52,6 +70,7 @@ export interface TestBridgeTarget {
   getLayerManager: () => LayerManager;
   getRaycastController: () => RaycastController;
   focusStructure: (id: string) => boolean;
+  focusLandmark?: (instanceId: string) => boolean;
   setCameraView: (position: Vec3Tuple, target: Vec3Tuple) => void;
 }
 
@@ -124,9 +143,14 @@ export class TestBridge implements AnatomyDebugBridge {
       getCameraState: () => this.getCameraState(),
       getVisibleLayerIds: () => this.getVisibleLayerIds(),
       getSelectedStructureId: () => this.getSelectedStructureId(),
+      getSelectedLandmarkId: () => this.getSelectedLandmarkId(),
       listRenderableStructures: () => this.listRenderableStructures(),
+      listBoneLandmarks: () => this.listBoneLandmarks(),
       projectStructureToScreen: (id: string) => this.projectStructureToScreen(id),
+      projectLandmarkToScreen: (instanceId: string) =>
+        this.projectLandmarkToScreen(instanceId),
       focusStructure: (id: string) => this.focusStructure(id),
+      focusLandmark: (instanceId: string) => this.focusLandmark(instanceId),
       setCameraView: (position: Vec3Tuple, targetPos: Vec3Tuple) =>
         this.setCameraView(position, targetPos),
     };
@@ -152,8 +176,16 @@ export class TestBridge implements AnatomyDebugBridge {
     return this.target.getSelectedStructureId();
   }
 
+  getSelectedLandmarkId(): string | null {
+    return this.target.getSelectedLandmarkId?.() ?? null;
+  }
+
   focusStructure(id: string): boolean {
     return this.target.focusStructure(id);
+  }
+
+  focusLandmark(instanceId: string): boolean {
+    return this.target.focusLandmark?.(instanceId) ?? false;
   }
 
   setCameraView(position: Vec3Tuple, targetPos: Vec3Tuple): void {
@@ -167,7 +199,7 @@ export class TestBridge implements AnatomyDebugBridge {
     }
 
     const result: RenderableStructureInfo[] = [];
-    for (const s of ANATOMY_STRUCTURES) {
+    for (const s of getAllActiveStructures()) {
       if (!layers.meshByStructureId.has(s.id)) {
         continue;
       }
@@ -182,6 +214,20 @@ export class TestBridge implements AnatomyDebugBridge {
       });
     }
     return result;
+  }
+
+  listBoneLandmarks(): BoneLandmarkInfo[] {
+    return BONE_LANDMARK_INSTANCES.map((instance) => ({
+      instanceId: instance.instanceId,
+      definitionId: instance.definitionId,
+      boneStructureId: instance.boneStructureId,
+      boneLatinName: instance.boneLatinName,
+      boneTurkishName: instance.boneTurkishName,
+      latinName: instance.latinName,
+      turkishName: instance.turkishName,
+      region: instance.boneRegion,
+      laterality: instance.laterality,
+    }));
   }
 
   projectStructureToScreen(id: string): ScreenProjectionResult | null {
@@ -321,6 +367,58 @@ export class TestBridge implements AnatomyDebugBridge {
       visible: fallback.inFrustum,
       occluded: fallback.inFrustum && fallback.firstHitId !== null && fallback.firstHitId !== id,
       hitId: fallback.firstHitId,
+    };
+  }
+
+  projectLandmarkToScreen(instanceId: string): ScreenProjectionResult | null {
+    if (this.disposed) {
+      return null;
+    }
+
+    const layers = this.target.getLayers();
+    const marker = layers?.landmarkMarkers?.get(instanceId);
+    const group = layers?.landmarkGroup;
+    if (!layers || !marker || !group) {
+      return null;
+    }
+
+    const rect = this.target.getDomElement().getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      return null;
+    }
+
+    const camera = this.target.getCamera();
+    const layerManager = this.target.getLayerManager();
+    const raycastController = this.target.getRaycastController();
+
+    camera.updateMatrixWorld();
+    group.updateMatrixWorld(true);
+
+    const worldPos = marker.getWorldPosition(new THREE.Vector3());
+    const ndc = worldPos.clone().project(camera);
+    const x = rect.left + (ndc.x * 0.5 + 0.5) * rect.width;
+    const y = rect.top + (-ndc.y * 0.5 + 0.5) * rect.height;
+    const inFrustum =
+      ndc.z >= -1 &&
+      ndc.z <= 1 &&
+      Math.abs(ndc.x) <= 0.99 &&
+      Math.abs(ndc.y) <= 0.99 &&
+      x >= rect.left + 1 &&
+      x <= rect.left + rect.width - 1 &&
+      y >= rect.top + 1 &&
+      y <= rect.top + rect.height - 1;
+    const markerVisible = layerManager.isObjectVisibleInHierarchy(marker);
+
+    const hit = inFrustum ? raycastController.raycastAtNdc(ndc.x, ndc.y) : null;
+    const hitId = hit?.structure.id ?? null;
+    const hitLandmarkId = hit?.landmark?.instanceId ?? null;
+
+    return {
+      x,
+      y,
+      visible: markerVisible && inFrustum,
+      occluded: hitLandmarkId !== null ? hitLandmarkId !== instanceId : hit !== null,
+      hitId,
     };
   }
 

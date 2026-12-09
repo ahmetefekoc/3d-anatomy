@@ -1,3 +1,4 @@
+import type { BoneLandmarkInstance } from '../data/boneLandmarks';
 import {
   BODY_REGION_LABELS_TR,
   LATERALITY_LABELS_TR,
@@ -8,12 +9,18 @@ import {
 
 export interface StructureInspectorProps {
   structure: AnatomyStructure | null;
+  landmark?: BoneLandmarkInstance | null;
+  landmarks?: readonly BoneLandmarkInstance[];
+  onSelectLandmark?: (landmark: BoneLandmarkInstance) => void;
   onFocusSelection: () => void;
   onClearSelection: () => void;
 }
 
 export function StructureInspector({
   structure,
+  landmark = null,
+  landmarks = [],
+  onSelectLandmark,
   onFocusSelection,
   onClearSelection,
 }: StructureInspectorProps) {
@@ -45,10 +52,39 @@ export function StructureInspector({
               <strong>Derin Katmanlar:</strong> Alttaki damar ve kemiklere tıklamak için sol
               panelden <em>Kas Sistemi</em> katmanını gizleyin.
             </li>
+            <li>
+              <strong>Kemik Bölümleri:</strong> Bir kemiği seçtiğinizde üzerindeki çıkıntı,
+              fossa ve eklem yüzleri işaretçi olarak görünür; adlarına tıklayarak yakından
+              inceleyebilirsiniz.
+            </li>
           </ul>
         </div>
       ) : (
         <div className="inspector-details">
+          {landmark && (
+            <div className="landmark-detail-card" data-testid="landmark-detail">
+              <span className="landmark-detail-badge">Kemik Bölümü</span>
+              <h3
+                className="landmark-detail-title"
+                data-testid="selected-landmark-turkish-name"
+              >
+                {landmark.turkishName}
+              </h3>
+              <p
+                className="landmark-detail-latin"
+                data-testid="selected-landmark-latin-name"
+              >
+                {landmark.latinName}
+              </p>
+              <p className="landmark-detail-desc" data-testid="selected-landmark-summary">
+                {landmark.description}
+              </p>
+              <p className="landmark-detail-parent">
+                <span>Bulunduğu kemik:</span> {landmark.boneTurkishName}
+              </p>
+            </div>
+          )}
+
           <div className="inspector-name-block">
             <h3 className="inspector-turkish-name" data-testid="selected-turkish-name">
               {structure.turkishName}
@@ -87,6 +123,38 @@ export function StructureInspector({
               {structure.educationalSummary}
             </p>
           </div>
+
+          {landmarks.length > 0 && (
+            <div className="landmark-list-block" data-testid="landmark-list">
+              <div className="landmark-list-header">
+                <h4 className="inspector-summary-heading">Kemik Bölümleri</h4>
+                <span className="landmark-count-badge">{landmarks.length}</span>
+              </div>
+              <p className="landmark-list-hint">
+                3B modeldeki işaretçiye veya aşağıdaki ada tıklayarak bölümü yakından
+                inceleyin.
+              </p>
+              <div className="landmark-chip-row">
+                {landmarks.map((item) => {
+                  const isActive = landmark?.instanceId === item.instanceId;
+                  return (
+                    <button
+                      key={item.instanceId}
+                      type="button"
+                      className={`landmark-chip ${isActive ? 'is-active' : ''}`}
+                      data-testid={`landmark-chip-${item.instanceId}`}
+                      aria-pressed={isActive}
+                      title={`${item.turkishName} — ${item.latinName}`}
+                      onClick={() => onSelectLandmark?.(item)}
+                    >
+                      <span className="landmark-chip-tr">{item.turkishName}</span>
+                      <span className="landmark-chip-la">{item.latinName}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <div className="inspector-actions">
             <button

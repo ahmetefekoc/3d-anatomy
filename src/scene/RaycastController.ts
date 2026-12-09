@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { getStructureById } from '../data/anatomyRegistry';
+import {
+  getBoneLandmarkInstanceById,
+  type BoneLandmarkInstance,
+} from '../data/boneLandmarks';
 import type { AnatomyStructure } from '../types/anatomy';
 import {
   isObjectVisibleInHierarchy,
@@ -36,6 +40,11 @@ export interface PointerEventLike {
 export interface RaycastControllerCallbacks {
   onHover?: (structure: AnatomyStructure | null, screenPos?: { x: number; y: number }) => void;
   onSelect?: (structure: AnatomyStructure | null) => void;
+  onHoverLandmark?: (
+    landmark: BoneLandmarkInstance | null,
+    screenPos?: { x: number; y: number },
+  ) => void;
+  onSelectLandmark?: (landmark: BoneLandmarkInstance | null) => void;
 }
 
 export interface RaycastHitResult {
@@ -43,6 +52,7 @@ export interface RaycastHitResult {
   structure: AnatomyStructure;
   point: THREE.Vector3;
   distance: number;
+  landmark?: BoneLandmarkInstance;
 }
 
 interface HighlightMaterialBaseline {
@@ -85,6 +95,18 @@ function resolveStructureId(object: THREE.Object3D, root: THREE.Object3D): strin
     }
     if (curr === root) {
       break;
+    }
+    curr = curr.parent;
+  }
+  return null;
+}
+
+function resolveLandmark(object: THREE.Object3D): BoneLandmarkInstance | null {
+  let curr: THREE.Object3D | null = object;
+  while (curr !== null) {
+    const id = curr.userData?.landmarkId;
+    if (typeof id === 'string' && id.length > 0) {
+      return getBoneLandmarkInstanceById(id) ?? null;
     }
     curr = curr.parent;
   }
@@ -200,17 +222,42 @@ export class RaycastController {
     return this.hoveredStructureId;
   }
 
+  /**
+   * Yalnızca gerçekten görünür olan kemik bölümü işaretçilerini döndürür.
+   * Tüm işaretçi grubunu ışın testine sokmak, gizli yüzlerce mesh nedeniyle
+   * her hover'ı yavaşlatır.
+   */
+  private getVisibleLandmarkRoots(): THREE.Object3D[] {
+    const group = this.layers?.landmarkGroup;
+    const markers = this.layers?.landmarkMarkers;
+    if (!group || !markers || !group.visible) {
+      return [];
+    }
+    const roots: THREE.Object3D[] = [];
+    for (const marker of markers.values()) {
+      if (marker.visible) {
+        roots.push(marker);
+      }
+    }
+    return roots;
+  }
+
   raycastAtNdc(ndcX: number, ndcY: number): RaycastHitResult | null {
     if (this.disposed || !this.layers || !Number.isFinite(ndcX) || !Number.isFinite(ndcY)) {
       return null;
     }
     const roots = this.layerManager.getVisibleRaycastRoots();
-    if (roots.length === 0) {
+    const landmarkRoots = this.getVisibleLandmarkRoots();
+    if (roots.length === 0 && landmarkRoots.length === 0) {
       return null;
     }
+    roots.push(...landmarkRoots);
 
     this.camera.updateMatrixWorld();
     this.layers.root.updateMatrixWorld(true);
+    if (landmarkRoots.length > 0) {
+      this.layers.landmarkGroup?.updateMatrixWorld(true);
+    }
 
     this.ndcVec.set(ndcX, ndcY);
     this.raycaster.setFromCamera(this.ndcVec, this.camera);
@@ -219,6 +266,20 @@ export class RaycastController {
     for (const hit of rawHits) {
       if (!this.layerManager.isObjectVisibleInHierarchy(hit.object)) {
         continue;
+      }
+      const landmark = resolveLandmark(hit.object);
+      if (landmark) {
+        const structure = getStructureById(landmark.boneStructureId);
+        if (!structure || !this.layerManager.isStructureVisible(structure)) {
+          continue;
+        }
+        return {
+          object: hit.object,
+          structure,
+          point: hit.point.clone(),
+          distance: hit.distance,
+          landmark,
+        };
       }
       const structureId = resolveStructureId(hit.object, this.layers.root);
       if (!structureId) {
@@ -325,9 +386,11 @@ export class RaycastController {
     if (hit) {
       this.setSelectedStructureId(hit.structure.id);
       this.callbacks.onSelect?.(hit.structure);
+      this.callbacks.onSelectLandmark?.(hit.landmark ?? null);
     } else {
       this.setSelectedStructureId(null);
       this.callbacks.onSelect?.(null);
+      this.callbacks.onSelectLandmark?.(null);
     }
   }
 
@@ -361,6 +424,7 @@ export class RaycastController {
       this.applyVisualState(hit.structure.id);
       this.setCursor('pointer');
       this.callbacks.onHover?.(hit.structure, coords.screenPos);
+      this.callbacks.onHoverLandmark?.(hit.landmark ?? null, coords.screenPos);
     } else {
       this.clearHover();
     }
@@ -401,6 +465,7 @@ export class RaycastController {
       this.applyVisualState(prevHovered);
       this.setCursor('grab');
       this.callbacks.onHover?.(null);
+      this.callbacks.onHoverLandmark?.(null);
     } else {
       this.setCursor('grab');
     }

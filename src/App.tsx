@@ -10,6 +10,12 @@ import { StructureInspector } from './components/StructureInspector';
 import { StructureSearchList } from './components/StructureSearchList';
 import { Viewport3D, type Viewport3DHandle } from './components/Viewport3D';
 import { ANATOMY_STRUCTURES, getStructureById } from './data/anatomyRegistry';
+import {
+  BONE_LANDMARK_INSTANCES,
+  getBoneLandmarkInstanceById,
+  getBoneLandmarksForStructure,
+  type BoneLandmarkInstance,
+} from './data/boneLandmarks';
 import { cloneLayerVisibilityState } from './scene/LayerManager';
 import {
   BODY_REGIONS,
@@ -28,10 +34,13 @@ type MobileDrawer = 'none' | 'left' | 'right';
 export function App() {
   const viewportRef = useRef<Viewport3DHandle | null>(null);
 
+  const [catalogStructures, setCatalogStructures] =
+    useState<readonly AnatomyStructure[]>(ANATOMY_STRUCTURES);
   const [visibility, setVisibility] = useState<LayerVisibilityState>(() =>
     cloneLayerVisibilityState(DEFAULT_LAYER_VISIBILITY),
   );
   const [selectedStructureId, setSelectedStructureId] = useState<string | null>(null);
+  const [selectedLandmarkId, setSelectedLandmarkId] = useState<string | null>(null);
   const [activeCameraPreset, setActiveCameraPreset] = useState<CameraPresetId>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [regionFilter, setRegionFilter] = useState<'all' | BodyRegion>('all');
@@ -40,6 +49,17 @@ export function App() {
 
   const selectedStructure = useMemo(
     () => (selectedStructureId ? (getStructureById(selectedStructureId) ?? null) : null),
+    [selectedStructureId],
+  );
+
+  const selectedLandmark = useMemo(
+    () =>
+      selectedLandmarkId ? (getBoneLandmarkInstanceById(selectedLandmarkId) ?? null) : null,
+    [selectedLandmarkId],
+  );
+
+  const selectedStructureLandmarks = useMemo(
+    () => (selectedStructureId ? getBoneLandmarksForStructure(selectedStructureId) : []),
     [selectedStructureId],
   );
 
@@ -61,12 +81,35 @@ export function App() {
 
   const handleCanvasSelect = useCallback((structure: AnatomyStructure | null) => {
     setSelectedStructureId(structure?.id ?? null);
+    setSelectedLandmarkId(null);
   }, []);
+
+  const handleCanvasSelectLandmark = useCallback(
+    (landmark: BoneLandmarkInstance | null) => {
+      setSelectedLandmarkId(landmark?.instanceId ?? null);
+    },
+    [],
+  );
 
   const handleSelectFromList = useCallback((structure: AnatomyStructure) => {
     setVisibility((prev) => ensureStructureVisible(prev, structure));
     setSelectedStructureId(structure.id);
+    setSelectedLandmarkId(null);
     viewportRef.current?.focusStructure(structure.id);
+    setMobileDrawer('none');
+  }, []);
+
+  const handleSelectLandmark = useCallback((landmark: BoneLandmarkInstance) => {
+    const bone = getStructureById(landmark.boneStructureId);
+    if (bone) {
+      setVisibility((prev) => ensureStructureVisible(prev, bone));
+      setSelectedStructureId(bone.id);
+    }
+    setSelectedLandmarkId(landmark.instanceId);
+    const focused = viewportRef.current?.focusLandmark(landmark.instanceId) ?? false;
+    if (!focused && bone) {
+      viewportRef.current?.focusStructure(bone.id);
+    }
     setMobileDrawer('none');
   }, []);
 
@@ -76,13 +119,17 @@ export function App() {
   }, []);
 
   const handleFocusSelection = useCallback(() => {
+    if (selectedLandmarkId && viewportRef.current?.focusLandmark(selectedLandmarkId)) {
+      return;
+    }
     if (selectedStructureId) {
       viewportRef.current?.focusStructure(selectedStructureId);
     }
-  }, [selectedStructureId]);
+  }, [selectedLandmarkId, selectedStructureId]);
 
   const handleClearSelection = useCallback(() => {
     setSelectedStructureId(null);
+    setSelectedLandmarkId(null);
   }, []);
 
   return (
@@ -202,8 +249,10 @@ export function App() {
             onShowAll={handleShowAllLayers}
           />
           <StructureSearchList
-            structures={ANATOMY_STRUCTURES}
+            structures={catalogStructures}
+            landmarks={BONE_LANDMARK_INSTANCES}
             selectedId={selectedStructureId}
+            selectedLandmarkId={selectedLandmarkId}
             searchQuery={searchQuery}
             regionFilter={regionFilter}
             systemFilter={systemFilter}
@@ -211,6 +260,7 @@ export function App() {
             onRegionFilterChange={setRegionFilter}
             onSystemFilterChange={setSystemFilter}
             onSelectStructure={handleSelectFromList}
+            onSelectLandmark={handleSelectLandmark}
           />
         </aside>
 
@@ -218,7 +268,10 @@ export function App() {
           ref={viewportRef}
           visibility={visibility}
           selectedStructureId={selectedStructureId}
+          selectedLandmarkId={selectedLandmarkId}
           onSelect={handleCanvasSelect}
+          onSelectLandmark={handleCanvasSelectLandmark}
+          onStructuresLoaded={setCatalogStructures}
           onOpenInspector={() => setMobileDrawer('right')}
           onClearSelection={handleClearSelection}
         />
@@ -238,6 +291,9 @@ export function App() {
           )}
           <StructureInspector
             structure={selectedStructure}
+            landmark={selectedLandmark}
+            landmarks={selectedStructureLandmarks}
+            onSelectLandmark={handleSelectLandmark}
             onFocusSelection={handleFocusSelection}
             onClearSelection={handleClearSelection}
           />
